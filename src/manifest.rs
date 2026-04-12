@@ -130,8 +130,7 @@ pub const UNITS: &[UnitEntry] = &[
     UnitEntry { name: "hatchery",        race: Race::Zerg,    grp_path: r"unit\zerg\hatchery.grp",      archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
     UnitEntry { name: "lair",            race: Race::Zerg,    grp_path: r"unit\zerg\lair.grp",          archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
     UnitEntry { name: "hive",            race: Race::Zerg,    grp_path: r"unit\zerg\hive.grp",          archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
-    UnitEntry { name: "spawning_pool",   race: Race::Zerg,    grp_path: r"unit\zerg\snakey.grp",        archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
-    UnitEntry { name: "hydralisk_den",   race: Race::Zerg,    grp_path: r"unit\zerg\brood.grp",         archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
+    UnitEntry { name: "hydralisk_den",   race: Race::Zerg,    grp_path: r"unit\zerg\snakey.grp",        archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
     UnitEntry { name: "spire",           race: Race::Zerg,    grp_path: r"unit\zerg\spire.grp",         archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
     UnitEntry { name: "queens_nest",     race: Race::Zerg,    grp_path: r"unit\zerg\nest.grp",          archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
     UnitEntry { name: "defiler_mound",   race: Race::Zerg,    grp_path: r"unit\zerg\mutapit.grp",       archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
@@ -140,7 +139,7 @@ pub const UNITS: &[UnitEntry] = &[
     UnitEntry { name: "extractor",       race: Race::Zerg,    grp_path: r"unit\zerg\extract.grp",       archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
     UnitEntry { name: "creep_colony",    race: Race::Zerg,    grp_path: r"unit\zerg\fcolony.grp",       archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
     UnitEntry { name: "sunken_colony",   race: Race::Zerg,    grp_path: r"unit\zerg\scolony.grp",       archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
-    UnitEntry { name: "spore_colony",    race: Race::Zerg,    grp_path: r"unit\zerg\rcluster.grp",      archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
+    // Spore Colony shares base sprite with Sunken Colony (different overlay, not extracted)
     UnitEntry { name: "nydus_canal",     race: Race::Zerg,    grp_path: r"unit\zerg\nyduspit.grp",      archive: MpqSource::StarDat, image_id: 0, turret_grp: T },
 ];
 
