@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use image::RgbaImage;
 use std::path::Path;
 use std::process::Command;
@@ -29,11 +29,8 @@ pub fn export_frames_as_png(
     Ok(paths)
 }
 
-/// Assemble PNG frames into an animated image using ffmpeg.
-///
-/// Produces APNG (animated PNG) which supports RGBA transparency and is
-/// universally supported by modern browsers. Falls back gracefully.
-pub fn assemble_animated(
+/// Assemble PNG frames into an animated APNG (supports alpha transparency).
+pub fn assemble_apng(
     frames_dir: &Path,
     name: &str,
     output_path: &Path,
@@ -45,7 +42,7 @@ pub fn assemble_animated(
         input = %input_pattern.display(),
         output = %output_path.display(),
         fps,
-        "assembling animated image"
+        "assembling APNG"
     );
 
     let status = Command::new("ffmpeg")
@@ -56,7 +53,7 @@ pub fn assemble_animated(
             "-i",
             &input_pattern.to_string_lossy(),
             "-plays",
-            "0", // loop forever
+            "0",
             "-f",
             "apng",
             "-frames:v",
@@ -67,13 +64,56 @@ pub fn assemble_animated(
         .context("failed to run ffmpeg — is it installed?")?;
 
     if !status.success() {
-        bail!(
-            "ffmpeg exited with status {} for {}",
-            status,
-            output_path.display()
-        );
+        bail!("ffmpeg exited with status {} for {}", status, output_path.display());
     }
 
-    info!(output = %output_path.display(), "animated image created");
+    info!(output = %output_path.display(), "APNG created");
+    Ok(())
+}
+
+/// Assemble PNG frames into an animated AVIF (opaque, no alpha).
+///
+/// Uses libsvtav1 encoder. Only works for frames with opaque backgrounds
+/// (light/dark variants). For transparency, use `assemble_apng` instead.
+pub fn assemble_avif(
+    frames_dir: &Path,
+    name: &str,
+    output_path: &Path,
+    fps: u32,
+) -> Result<()> {
+    let input_pattern = frames_dir.join(format!("{name}_%04d.png"));
+
+    info!(
+        input = %input_pattern.display(),
+        output = %output_path.display(),
+        fps,
+        "assembling AVIF"
+    );
+
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-framerate",
+            &fps.to_string(),
+            "-i",
+            &input_pattern.to_string_lossy(),
+            "-c:v",
+            "libsvtav1",
+            "-crf",
+            "28",
+            "-pix_fmt",
+            "yuv420p",
+            "-frames:v",
+            "600",
+            &output_path.to_string_lossy(),
+        ])
+        .status()
+        .context("failed to run ffmpeg — is it installed?")?;
+
+    if !status.success() {
+        bail!("ffmpeg exited with status {} for {}", status, output_path.display());
+    }
+
+    info!(output = %output_path.display(), "AVIF created");
     Ok(())
 }

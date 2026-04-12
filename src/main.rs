@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use bw_assets::casc::CascStorage;
 use bw_assets::compose;
-use bw_assets::export::{assemble_animated, export_frames_as_png};
+use bw_assets::export::{assemble_apng, assemble_avif, export_frames_as_png};
 use bw_assets::grp::Grp;
 use bw_assets::iscript::{self, Animation};
 use bw_assets::manifest::{PALETTE_CANDIDATES, Race, UNITS, UnitEntry, find_unit, units_by_race};
@@ -439,7 +439,7 @@ fn extract_unit(
 
     if !png_only {
         let anim_path = unit_dir.join(format!("{}_{}.apng", entry.name, anim_suffix));
-        assemble_animated(&frames_dir, entry.name, &anim_path, fps)?;
+        assemble_apng(&frames_dir, entry.name, &anim_path, fps)?;
     }
 
     Ok(())
@@ -576,26 +576,29 @@ fn cmd_showcase(
         "loaded tileset backgrounds"
     );
 
-    // 4 variants: light, dark, transparent (animated), static (single frame, transparent)
-    let variants: &[(&str, Option<&image::RgbaImage>, bool)] = &[
-        ("light", light_bg.as_ref(), true),
-        ("dark", dark_bg.as_ref(), true),
-        ("transparent", None, true),
-        ("static", None, false),
+    // 4 variants: (name, background, animated, format)
+    // light/dark: opaque bg → AVIF (small, no alpha needed)
+    // transparent: alpha → APNG
+    // static: single frame → AVIF
+    let variants: &[(&str, Option<&image::RgbaImage>, bool, &str)] = &[
+        ("light", light_bg.as_ref(), true, "avif"),
+        ("dark", dark_bg.as_ref(), true, "avif"),
+        ("transparent", None, true, "apng"),
+        ("static", None, false, "avif"),
     ];
 
     let mut total_success = 0;
     let mut total_failed = 0;
 
-    for &(variant_name, ref bg, animated) in variants {
-        info!(variant = variant_name, "generating variant");
+    for &(variant_name, ref bg, animated, format) in variants {
+        info!(variant = variant_name, format, "generating variant");
         let variant_dir = output.join(variant_name);
         std::fs::create_dir_all(&variant_dir)?;
 
         for entry in UNITS {
             match showcase_unit(
                 entry, storage, &variant_dir, &palette, canvas_size,
-                *bg, anim_data, fps, animated,
+                *bg, anim_data, fps, animated, format,
             ) {
                 Ok(()) => total_success += 1,
                 Err(e) => {
@@ -729,6 +732,7 @@ fn showcase_unit(
     anim_data: &AnimationData,
     fps: u32,
     animated: bool,
+    format: &str,
 ) -> Result<()> {
     let grp_data = storage
         .read_file(entry.grp_path)
@@ -755,7 +759,6 @@ fn showcase_unit(
     std::fs::create_dir_all(&unit_dir)?;
 
     if animated {
-        // Full animation sequence
         let frames = compose::compose_unit_sequence(
             &grp, palette, iscript_entry, turn_graphics,
             canvas_size, background, turret_grp.as_ref(),
@@ -767,8 +770,16 @@ fn showcase_unit(
         let frames_dir = unit_dir.join(format!("{}_frames", entry.name));
         export_frames_as_png(&frames, &frames_dir, entry.name)?;
 
-        let apng_path = unit_dir.join(format!("{}.apng", entry.name));
-        assemble_animated(&frames_dir, entry.name, &apng_path, fps)?;
+        match format {
+            "avif" => {
+                let out = unit_dir.join(format!("{}.avif", entry.name));
+                assemble_avif(&frames_dir, entry.name, &out, fps)?;
+            }
+            _ => {
+                let out = unit_dir.join(format!("{}.apng", entry.name));
+                assemble_apng(&frames_dir, entry.name, &out, fps)?;
+            }
+        }
     } else {
         // Static: single SE-facing idle frame (bottom-right perspective)
         const DIR_SE: u8 = 14;
@@ -794,7 +805,8 @@ fn showcase_unit(
 
         // Composite on background
         let final_img = compose::composite_on_bg(&sprite, canvas_size, background);
-        let out_path = unit_dir.join(format!("{}.png", entry.name));
+        // Save as AVIF (uses image crate's built-in encoder)
+        let out_path = unit_dir.join(format!("{}.avif", entry.name));
         final_img.save(&out_path)
             .with_context(|| format!("failed to save {}", out_path.display()))?;
     }
