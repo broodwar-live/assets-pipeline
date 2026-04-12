@@ -1,0 +1,19 @@
+[package]
+name = "bw-assets"
+version = "0.1.0"
+edition = "2024"
+description = "Asset extraction pipeline for StarCraft: Brood War — MPQ → GRP → animated AVIF"
+license = "MIT"
+repository = "https://github.com/broodwar-live/assets-pipeline"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+image = "0.25"
+mpq = "0.8"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[build-dependencies]
+cc = "1"
