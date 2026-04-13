@@ -141,6 +141,24 @@ enum Commands {
         #[arg(short, long, default_value = "output/icons")]
         output: PathBuf,
     },
+
+    /// Extract unit portrait videos (animated talking heads)
+    Portraits {
+        #[arg(long, default_value = "/Applications/StarCraft")]
+        game_dir: PathBuf,
+
+        #[arg(short, long, default_value = "output/portraits")]
+        output: PathBuf,
+    },
+
+    /// Extract weapon/attack effect sprites as animated APNGs
+    Effects {
+        #[arg(long, default_value = "/Applications/StarCraft")]
+        game_dir: PathBuf,
+
+        #[arg(short, long, default_value = "output/effects")]
+        output: PathBuf,
+    },
 }
 
 /// Trait abstracting over CASC and MPQ storage backends.
@@ -235,6 +253,14 @@ fn main() -> Result<()> {
         Commands::Icons { game_dir, output } => {
             let mut storage = open_storage(&game_dir)?;
             cmd_icons(&mut *storage, &output)
+        }
+        Commands::Portraits { game_dir, output } => {
+            let mut storage = open_storage(&game_dir)?;
+            cmd_portraits(&mut *storage, &output)
+        }
+        Commands::Effects { game_dir, output } => {
+            let mut storage = open_storage(&game_dir)?;
+            cmd_effects(&mut *storage, &output)
         }
     }
 }
@@ -1147,6 +1173,190 @@ fn cmd_icons(storage: &mut dyn Storage, output: &Path) -> Result<()> {
     }
 
     info!(success, failed, total = icons.len(), "icons extracted");
+    Ok(())
+}
+
+fn cmd_portraits(storage: &mut dyn Storage, output: &Path) -> Result<()> {
+    std::fs::create_dir_all(output)?;
+
+    // (exact CASC path, output name, race category)
+    // Paths verified from `bw-assets search "SD\portrait\*\*fid00*"` output
+    let portraits: &[(&str, &str, &str)] = &[
+        // ── Terran ──
+        (r"SD\portrait\tmarine\tmafid00.webm",   "marine",          "terran"),
+        (r"SD\portrait\tfirebat\tfbfid00.webm",  "firebat",         "terran"),
+        (r"SD\portrait\tghost\tghfid00.webm",    "ghost",           "terran"),
+        (r"SD\portrait\tvulture\tvufid00.webm",  "vulture",         "terran"),
+        (r"SD\portrait\ttank\ttafid00.webm",     "siege_tank",      "terran"),
+        (r"SD\portrait\tgoliath\tgofid00.webm",  "goliath",         "terran"),
+        (r"SD\portrait\tphoenix\tphfid00.webm",  "wraith",          "terran"),
+        (r"SD\portrait\tdropshi\tdrfid00.webm",  "dropship",        "terran"),
+        (r"SD\portrait\tbattlec\tbafid00.webm",  "battlecruiser",   "terran"),
+        (r"SD\portrait\tvessel\tvefid00.webm",   "science_vessel",  "terran"),
+        (r"SD\portrait\tscv\tscfid00.webm",      "scv",             "terran"),
+        (r"SD\portrait\tmedic\TMEfid00.webm",    "medic",           "terran"),
+        (r"SD\portrait\tBomber\TBmFid00.webm",   "valkyrie",        "terran"),
+        (r"SD\portrait\tSam\Tsmfid00.webm",      "missile_turret",  "terran"),
+        (r"SD\portrait\tspider\tmnfid00.webm",   "spider_mine",     "terran"),
+        // ── Terran Heroes ──
+        (r"SD\portrait\ujim\urafid00.webm",      "jim_raynor",      "terran"),
+        (r"SD\portrait\talex\Taxfid00.webm",     "edmund_duke",     "terran"),
+        (r"SD\portrait\umengsk\umefid00.webm",   "arcturus_mengsk", "terran"),
+        // ── Protoss ──
+        (r"SD\portrait\pzealot\pzefid00.webm",   "zealot",          "protoss"),
+        (r"SD\portrait\pdragoon\pdrfid00.webm",  "dragoon",         "protoss"),
+        (r"SD\portrait\ptemplar\ptefid00.webm",  "high_templar",    "protoss"),
+        (r"SD\portrait\udtemplar\udtfid00.webm", "dark_templar",    "protoss"),
+        (r"SD\portrait\parchon\parfid00.webm",   "archon",          "protoss"),
+        (r"SD\portrait\pDarchon\PDaFid00.webm",  "dark_archon",     "protoss"),
+        (r"SD\portrait\ptrilo\ptrfid00.webm",    "reaver",          "protoss"),
+        (r"SD\portrait\pwitness\pwifid00.webm",  "observer",        "protoss"),
+        (r"SD\portrait\pshuttle\pshfid00.webm",  "shuttle",         "protoss"),
+        (r"SD\portrait\pscout\pscfid00.webm",    "scout",           "protoss"),
+        (r"SD\portrait\pcarrier\pcafid00.webm",  "carrier",         "protoss"),
+        (r"SD\portrait\pinterce\pinfid00.webm",  "interceptor",     "protoss"),
+        (r"SD\portrait\parbiter\pabfid00.webm",  "arbiter",         "protoss"),
+        (r"SD\portrait\PCORSAIR\PCsFid00.webm",  "corsair",         "protoss"),
+        (r"SD\portrait\pprobe\pprfid00.webm",    "probe",           "protoss"),
+        // ── Protoss Heroes ──
+        (r"SD\portrait\utassadar\utafid00.webm", "tassadar",        "protoss"),
+        (r"SD\portrait\uzeratul\uzefid00.webm",  "zeratul",         "protoss"),
+        (r"SD\portrait\ufenzeal\ufefid00.webm",  "fenix_zealot",    "protoss"),
+        (r"SD\portrait\ufendrag\ufdfid00.webm",  "fenix_dragoon",   "protoss"),
+        (r"SD\portrait\pArtanis\PAtFid00.webm",  "artanis",         "protoss"),
+        // ── Zerg ──
+        (r"SD\portrait\zzergl\zzefid00.webm",    "zergling",        "zerg"),
+        (r"SD\portrait\zhydra\zhyfid00.webm",    "hydralisk",       "zerg"),
+        (r"SD\portrait\zmutalid\zmufid00.webm",  "mutalisk",        "zerg"),
+        (r"SD\portrait\zavenger\zavfid00.webm",  "scourge",         "zerg"),
+        (r"SD\portrait\zqueen\zqufid00.webm",    "queen",           "zerg"),
+        (r"SD\portrait\zdefiler\zdefid00.webm",  "defiler",         "zerg"),
+        (r"SD\portrait\zultra\zulfid00.webm",    "ultralisk",       "zerg"),
+        (r"SD\portrait\zguard\zgufid00.webm",    "guardian",         "zerg"),
+        (r"SD\portrait\ZDevour\ZDvFid00.webm",   "devourer",        "zerg"),
+        (r"SD\portrait\ZLurker\ZLuFid00.webm",   "lurker",          "zerg"),
+        (r"SD\portrait\zover\zovfid00.webm",     "overlord",        "zerg"),
+        (r"SD\portrait\zdrone\zdrfid00.webm",    "drone",           "zerg"),
+        (r"SD\portrait\zlarva\zlafid00.webm",    "larva",           "zerg"),
+        (r"SD\portrait\zegg\zegfid00.webm",      "egg",             "zerg"),
+        (r"SD\portrait\zinfestt\zbgfid00.webm",  "infested_terran", "zerg"),
+        (r"SD\portrait\zbrood\zbrfid00.webm",    "broodling",       "zerg"),
+        // ── Zerg Heroes ──
+        (r"SD\portrait\uikerr\uikfid00.webm",    "infested_kerrigan","zerg"),
+        (r"SD\portrait\ukerr\ukefid00.webm",     "kerrigan",        "zerg"),
+    ];
+
+    let mut success = 0;
+    let mut failed = 0;
+
+    for &(casc_path, name, category) in portraits {
+        let cat_dir = output.join(category);
+        std::fs::create_dir_all(&cat_dir)?;
+
+        match storage.read_file(casc_path) {
+            Ok(data) => {
+                let out_path = cat_dir.join(format!("{name}.webm"));
+                std::fs::write(&out_path, &data)?;
+                success += 1;
+            }
+            Err(_) => {
+                warn!(name, path = casc_path, "portrait not found");
+                failed += 1;
+            }
+        }
+    }
+
+    info!(success, failed, total = portraits.len(), "portraits extracted");
+    Ok(())
+}
+
+fn cmd_effects(storage: &mut dyn Storage, output: &Path) -> Result<()> {
+    std::fs::create_dir_all(output)?;
+
+    let palette = load_palette(storage)?;
+
+    // Effect GRP → (name, category) mapping
+    let effects: &[(&str, &str)] = &[
+        // ── Explosions ──
+        (r"unit\thingy\tbangx.grp",    "explosion_large"),
+        (r"unit\thingy\esfsmall.grp",  "explosion_small"),
+        (r"unit\thingy\eycblast.grp",  "nuclear_blast"),
+        // ── Terran Weapons ──
+        (r"unit\thingy\emsbeam.grp",   "yamato_beam"),
+        (r"unit\thingy\emp.grp",       "emp_shockwave"),
+        (r"unit\thingy\eldlarge.grp",  "lockdown"),
+        // ── Protoss Effects ──
+        (r"unit\thingy\psistorm.grp",  "psionic_storm"),
+        (r"unit\thingy\ebbcloud.grp",  "disruption_web"),
+        (r"unit\thingy\PdaParMd.grp",  "dark_archon_maelstrom"),
+        (r"unit\thingy\evecast.grp",   "recall"),
+        // ── Zerg Effects ──
+        (r"unit\thingy\zdvPuke.grp",   "devourer_acid"),
+        (r"unit\thingy\sporehit.grp",  "spore_hit"),
+        // ── Fire/Smoke ──
+        (r"unit\thingy\ofiref.grp",    "fire_large"),
+        (r"unit\thingy\ofirec.grp",    "fire_medium"),
+        (r"unit\thingy\ofirev.grp",    "fire_small"),
+        (r"unit\thingy\gresmoke.grp",  "smoke"),
+        // ── Blood/Impact ──
+        (r"unit\thingy\bblood03.grp",  "blood_splat"),
+        (r"unit\thingy\prubbles.grp",  "protoss_rubble"),
+        (r"unit\thingy\zrubbles.grp",  "zerg_rubble"),
+        // ── Energy ──
+        (r"unit\thingy\elect02.grp",   "electric_spark"),
+        (r"unit\thingy\tbmglow.grp",   "terran_muzzle_flash"),
+    ];
+
+    let mut success = 0;
+    let mut failed = 0;
+
+    for &(grp_path, name) in effects {
+        match extract_effect(storage, &palette, grp_path, name, output) {
+            Ok(()) => success += 1,
+            Err(e) => {
+                warn!(name, error = %e, "failed to extract effect");
+                failed += 1;
+            }
+        }
+    }
+
+    info!(success, failed, total = effects.len(), "effects extracted");
+    Ok(())
+}
+
+fn extract_effect(
+    storage: &mut dyn Storage,
+    palette: &Palette,
+    grp_path: &str,
+    name: &str,
+    output: &Path,
+) -> Result<()> {
+    let grp_data = storage.read_file(grp_path)
+        .with_context(|| format!("failed to read {grp_path}"))?;
+    let grp = Grp::parse(grp_data)?;
+
+    // Decode all frames
+    let frames: Vec<_> = (0..grp.frames.len())
+        .filter_map(|i| grp.decode_frame(i, palette).ok())
+        .collect();
+
+    if frames.is_empty() {
+        bail!("no frames for {name}");
+    }
+
+    // Save as individual PNGs + APNG
+    let frames_dir = output.join(format!("{name}_frames"));
+    export_frames_as_png(&frames, &frames_dir, name)?;
+
+    let apng_path = output.join(format!("{name}.apng"));
+    assemble_apng(&frames_dir, name, &apng_path, 15)?;
+
+    // Also save first frame as static AVIF
+    let static_path = output.join(format!("{name}.avif"));
+    frames[frames.len() / 2].save(&static_path)
+        .with_context(|| format!("failed to save static {name}"))?;
+
+    info!(name, frames = frames.len(), "effect extracted");
     Ok(())
 }
 
