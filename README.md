@@ -1,3 +1,5 @@
+🌏 [한국어](README.ko.md)
+
 # bw-assets
 
 Asset extraction pipeline for [broodwar.live](https://github.com/broodwar-live) — extracts original StarCraft: Brood War unit sprites from game data and converts them to animated APNG for use on the web.
