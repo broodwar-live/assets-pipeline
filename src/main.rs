@@ -131,6 +131,16 @@ enum Commands {
         fps: u32,
     },
 
+    /// Extract all command card icons (build menu icons for units, buildings, tech)
+    Icons {
+        /// Path to StarCraft install directory
+        #[arg(long, default_value = "/Applications/StarCraft")]
+        game_dir: PathBuf,
+
+        /// Output directory
+        #[arg(short, long, default_value = "output/icons")]
+        output: PathBuf,
+    },
 }
 
 /// Trait abstracting over CASC and MPQ storage backends.
@@ -221,6 +231,10 @@ fn main() -> Result<()> {
             let mut storage = open_storage(&game_dir)?;
             let anim_data = load_animation_data(&mut *storage)?;
             cmd_showcase(&mut *storage, &output, player_color, canvas_size, &anim_data, fps)
+        }
+        Commands::Icons { game_dir, output } => {
+            let mut storage = open_storage(&game_dir)?;
+            cmd_icons(&mut *storage, &output)
         }
     }
 }
@@ -811,6 +825,328 @@ fn showcase_unit(
             .with_context(|| format!("failed to save {}", out_path.display()))?;
     }
 
+    Ok(())
+}
+
+/// Decode the pixel data from a PCX file (RLE-compressed 8-bit image).
+///
+/// Returns the decoded pixel indices. The PCX 128-byte header is skipped, and
+/// decoding stops before the 769-byte palette tail.
+fn decode_pcx_pixels(data: &[u8]) -> Result<Vec<u8>> {
+    if data.len() < 128 + 769 {
+        bail!("PCX file too small: {} bytes", data.len());
+    }
+
+    let x_min = u16::from_le_bytes([data[4], data[5]]);
+    let y_min = u16::from_le_bytes([data[6], data[7]]);
+    let x_max = u16::from_le_bytes([data[8], data[9]]);
+    let y_max = u16::from_le_bytes([data[10], data[11]]);
+    let width = (x_max - x_min + 1) as usize;
+    let height = (y_max - y_min + 1) as usize;
+    let expected = width * height;
+
+    let mut pixels = Vec::with_capacity(expected);
+    let mut pos = 128; // skip PCX header
+    let palette_start = data.len() - 769; // palette tail starts here
+
+    while pos < palette_start && pixels.len() < expected {
+        let byte = data[pos];
+        pos += 1;
+        if byte >= 0xC0 {
+            let count = (byte & 0x3F) as usize;
+            if pos < palette_start {
+                let value = data[pos];
+                pos += 1;
+                pixels.extend(std::iter::repeat_n(value, count));
+            }
+        } else {
+            pixels.push(byte);
+        }
+    }
+
+    pixels.truncate(expected);
+    debug!(width, height, decoded = pixels.len(), "decoded PCX pixel data");
+    Ok(pixels)
+}
+
+/// Build the command card icon palette from ticon.pcx.
+///
+/// BW's `game\ticon.pcx` is a PCX image used as a color remap table, not a direct
+/// palette. The image is 96x1 pixels (6 sets of 16 remap indices). Set 0 is used
+/// for normal command icon rendering. Each remap entry maps a GRP pixel index (0-15)
+/// to a real palette index in the PCX's embedded 256-color palette.
+///
+/// This matches the stargus converter's `pcx.mapIndexPalette(16, 0, 0)` call.
+fn build_cmdicon_palette(storage: &mut dyn Storage) -> Result<Palette> {
+    let ticon_data = storage
+        .read_file(r"game\ticon.pcx")
+        .context("failed to read ticon.pcx")?;
+
+    // Extract the base 256-color palette from the PCX tail
+    let base_palette = Palette::from_pcx(&ticon_data)
+        .map_err(|e| anyhow::anyhow!("invalid ticon.pcx palette: {e}"))?;
+
+    // Decode the PCX image pixels — these are the remap table entries
+    let remap_pixels = decode_pcx_pixels(&ticon_data)
+        .context("failed to decode ticon.pcx pixel data")?;
+
+    if remap_pixels.len() < 16 {
+        bail!(
+            "ticon.pcx remap table too short: expected at least 16 entries, got {}",
+            remap_pixels.len()
+        );
+    }
+
+    // Apply set 0 (first 16 entries): remap palette indices 0-15
+    let mut palette = base_palette.clone();
+    for i in 0..16 {
+        let remapped_idx = remap_pixels[i] as usize;
+        palette.colors[i] = base_palette.colors[remapped_idx];
+    }
+
+    debug!(
+        sets = remap_pixels.len() / 16,
+        "built cmdicon palette from ticon.pcx remap set 0"
+    );
+    Ok(palette)
+}
+
+fn cmd_icons(storage: &mut dyn Storage, output: &Path) -> Result<()> {
+    std::fs::create_dir_all(output)?;
+
+    // Load cmdicons.grp — master icon sprite sheet, every build menu icon is a frame
+    let grp_data = storage
+        .read_file(r"unit\cmdicons\cmdicons.grp")
+        .context("failed to read cmdicons.grp")?;
+    let grp = Grp::parse(grp_data)?;
+
+    info!(frames = grp.header.frame_count, size = format!("{}x{}", grp.header.width, grp.header.height), "loaded cmdicons.grp");
+
+    // Build the cmdicons palette using ticon.pcx as a remap table.
+    //
+    // BW's game\ticon.pcx is NOT a direct palette — it's a PCX image whose pixel
+    // data is a color index remap table, and whose embedded 256-color palette (the
+    // last 769 bytes) is the base palette. The PCX image is 96x1 pixels: 6 sets of
+    // 16 remap entries. Set 0 is used for normal command card icon rendering.
+    //
+    // cmdicons.grp frames use only palette indices 0-15. The remap table maps each
+    // GRP index to the actual palette index in the base palette. For example, GRP
+    // index 1 -> remap[1] = 135 -> base_palette[135] = RGB(252, 252, 56).
+    //
+    // This was determined by analyzing ticon.pcx structure (96x1 PCX image with
+    // 6 remap sets of 16 values) and confirmed against the Wargus/stargus converter
+    // which calls pcx.mapIndexPalette(16, 0, 0) for ticon command icons.
+    let palette = build_cmdicon_palette(storage)?;
+
+    // BW icon ID → name mapping. These are the frame indices in cmdicons.grp.
+    // Sourced from BWAPI's Icon enum and community documentation.
+    let icons: &[(usize, &str, &str)] = &[
+        // (frame_index, name, category)
+        // ── Terran Units ──
+        (0,   "marine",            "terran"),
+        (1,   "ghost",             "terran"),
+        (2,   "vulture",           "terran"),
+        (3,   "goliath",           "terran"),
+        (5,   "siege_tank",        "terran"),
+        (7,   "scv",               "terran"),
+        (8,   "wraith",            "terran"),
+        (9,   "science_vessel",    "terran"),
+        (11,  "dropship",          "terran"),
+        (12,  "battlecruiser",     "terran"),
+        (14,  "firebat",           "terran"),
+        (15,  "medic",             "terran"),
+        (58,  "valkyrie",          "terran"),
+        // ── Terran Buildings ──
+        (16,  "command_center",    "terran"),
+        (17,  "supply_depot",      "terran"),
+        (18,  "refinery",          "terran"),
+        (19,  "barracks",          "terran"),
+        (20,  "academy",           "terran"),
+        (21,  "factory",           "terran"),
+        (22,  "starport",          "terran"),
+        (23,  "science_facility",  "terran"),
+        (24,  "engineering_bay",   "terran"),
+        (25,  "armory",            "terran"),
+        (26,  "missile_turret",    "terran"),
+        (27,  "bunker",            "terran"),
+        (29,  "comsat_station",    "terran"),
+        (30,  "nuclear_silo",      "terran"),
+        (35,  "machine_shop",      "terran"),
+        // ── Terran Tech ──
+        (44,  "stim_pack",         "terran"),
+        (47,  "spider_mines",      "terran"),
+        (49,  "siege_mode",        "terran"),
+        (50,  "defensive_matrix",  "terran"),
+        (51,  "irradiate",         "terran"),
+        (52,  "yamato_cannon",     "terran"),
+        (53,  "cloaking_field",    "terran"),
+        (54,  "personnel_cloaking","terran"),
+        (55,  "lockdown",          "terran"),
+        (56,  "emp_shockwave",     "terran"),
+        (57,  "restoration",       "terran"),
+        (59,  "optical_flare",     "terran"),
+        (60,  "caduceus_reactor",  "terran"),
+        (232, "terran_infantry_armor",   "terran"),
+        (234, "terran_vehicle_plating",  "terran"),
+        (236, "terran_ship_plating",     "terran"),
+        (238, "terran_infantry_weapons", "terran"),
+        (240, "terran_vehicle_weapons",  "terran"),
+        (242, "terran_ship_weapons",     "terran"),
+        (248, "u238_shells",       "terran"),
+        (250, "ion_thrusters",     "terran"),
+        (254, "titan_reactor",     "terran"),
+        (256, "ocular_implants",   "terran"),
+        (258, "moebius_reactor",   "terran"),
+        (260, "apollo_reactor",    "terran"),
+        (262, "colossus_reactor",  "terran"),
+        (264, "charon_boosters",   "terran"),
+        // ── Protoss Units ──
+        (64,  "corsair",           "protoss"),
+        (66,  "dark_templar",      "protoss"),
+        (70,  "probe",             "protoss"),
+        (71,  "zealot",            "protoss"),
+        (72,  "dragoon",           "protoss"),
+        (73,  "high_templar",      "protoss"),
+        (75,  "shuttle",           "protoss"),
+        (76,  "scout",             "protoss"),
+        (77,  "arbiter",           "protoss"),
+        (78,  "carrier",           "protoss"),
+        (80,  "interceptor",       "protoss"),
+        (82,  "reaver",            "protoss"),
+        (83,  "observer",          "protoss"),
+        (74,  "archon",            "protoss"),
+        (67,  "dark_archon",       "protoss"),
+        // ── Protoss Buildings ──
+        (84,  "nexus",             "protoss"),
+        (85,  "robotics_facility", "protoss"),
+        (86,  "pylon",             "protoss"),
+        (87,  "assimilator",       "protoss"),
+        (89,  "observatory",       "protoss"),
+        (90,  "gateway",           "protoss"),
+        (92,  "photon_cannon",     "protoss"),
+        (93,  "citadel_of_adun",   "protoss"),
+        (94,  "cybernetics_core",  "protoss"),
+        (95,  "templar_archives",  "protoss"),
+        (96,  "forge",             "protoss"),
+        (97,  "stargate",          "protoss"),
+        (99,  "fleet_beacon",      "protoss"),
+        (100, "arbiter_tribunal",  "protoss"),
+        (101, "robotics_support_bay", "protoss"),
+        (102, "shield_battery",    "protoss"),
+        // ── Protoss Tech ──
+        (103, "psionic_storm",     "protoss"),
+        (104, "hallucination",     "protoss"),
+        (105, "recall",            "protoss"),
+        (106, "stasis_field",      "protoss"),
+        (110, "disruption_web",    "protoss"),
+        (111, "mind_control",      "protoss"),
+        (113, "maelstrom",         "protoss"),
+        (114, "feedback",          "protoss"),
+        (266, "protoss_ground_weapons", "protoss"),
+        (268, "protoss_ground_armor",   "protoss"),
+        (270, "protoss_plasma_shields", "protoss"),
+        (272, "protoss_air_weapons",    "protoss"),
+        (274, "protoss_air_armor",      "protoss"),
+        (276, "singularity_charge",     "protoss"),
+        (278, "leg_enhancements",       "protoss"),
+        (280, "scarab_damage",          "protoss"),
+        (282, "reaver_capacity",        "protoss"),
+        (284, "gravitic_drive",         "protoss"),
+        (286, "sensor_array",           "protoss"),
+        (288, "gravitic_boosters",      "protoss"),
+        (290, "khaydarin_amulet",       "protoss"),
+        (292, "apial_sensors",          "protoss"),
+        (294, "gravitic_thrusters",     "protoss"),
+        (296, "carrier_capacity",       "protoss"),
+        (298, "khaydarin_core",         "protoss"),
+        (304, "argus_jewel",            "protoss"),
+        (306, "argus_talisman",         "protoss"),
+        // ── Zerg Units ──
+        (120, "larva",             "zerg"),
+        (122, "zergling",          "zerg"),
+        (123, "hydralisk",         "zerg"),
+        (124, "ultralisk",         "zerg"),
+        (126, "drone",             "zerg"),
+        (127, "overlord",          "zerg"),
+        (128, "mutalisk",          "zerg"),
+        (129, "guardian",          "zerg"),
+        (130, "queen",             "zerg"),
+        (131, "defiler",           "zerg"),
+        (132, "scourge",           "zerg"),
+        (134, "infested_terran",   "zerg"),
+        (61,  "lurker",            "zerg"),
+        (62,  "devourer",          "zerg"),
+        // ── Zerg Buildings ──
+        (135, "hatchery",          "zerg"),
+        (136, "lair",              "zerg"),
+        (137, "hive",              "zerg"),
+        (138, "nydus_canal",       "zerg"),
+        (139, "hydralisk_den",     "zerg"),
+        (140, "defiler_mound",     "zerg"),
+        (141, "greater_spire",     "zerg"),
+        (142, "queens_nest",       "zerg"),
+        (143, "evolution_chamber", "zerg"),
+        (144, "ultralisk_cavern",  "zerg"),
+        (145, "spire",             "zerg"),
+        (146, "spawning_pool",     "zerg"),
+        (147, "creep_colony",      "zerg"),
+        (148, "spore_colony",      "zerg"),
+        (149, "sunken_colony",     "zerg"),
+        (151, "extractor",         "zerg"),
+        // ── Zerg Tech ──
+        (152, "burrow",            "zerg"),
+        (155, "spawn_broodlings",  "zerg"),
+        (156, "plague",            "zerg"),
+        (157, "dark_swarm",        "zerg"),
+        (158, "parasite",          "zerg"),
+        (159, "ensnare",           "zerg"),
+        (160, "consume",           "zerg"),
+        (162, "lurker_aspect",     "zerg"),
+        (308, "zerg_melee_attacks",     "zerg"),
+        (310, "zerg_missile_attacks",   "zerg"),
+        (312, "zerg_carapace",          "zerg"),
+        (314, "zerg_flyer_attacks",     "zerg"),
+        (316, "zerg_flyer_carapace",    "zerg"),
+        (318, "ventral_sacs",           "zerg"),
+        (320, "antennae",               "zerg"),
+        (322, "pneumatized_carapace",   "zerg"),
+        (324, "metabolic_boost",        "zerg"),
+        (326, "adrenal_glands",         "zerg"),
+        (328, "muscular_augments",      "zerg"),
+        (330, "grooved_spines",         "zerg"),
+        (332, "gamete_meiosis",         "zerg"),
+        (334, "metasynaptic_node",      "zerg"),
+        (336, "chitinous_plating",      "zerg"),
+        (338, "anabolic_synthesis",     "zerg"),
+    ];
+
+    let mut success = 0;
+    let mut failed = 0;
+
+    for &(frame_idx, name, category) in icons {
+        if frame_idx >= grp.frames.len() {
+            warn!(name, frame_idx, "frame index out of range");
+            failed += 1;
+            continue;
+        }
+
+        match grp.decode_frame(frame_idx, &palette) {
+            Ok(img) => {
+                let dir = output.join(category);
+                std::fs::create_dir_all(&dir)?;
+                let path = dir.join(format!("{name}.avif"));
+                img.save(&path)
+                    .with_context(|| format!("failed to save icon: {}", path.display()))?;
+                success += 1;
+            }
+            Err(e) => {
+                warn!(name, frame_idx, error = %e, "failed to decode icon");
+                failed += 1;
+            }
+        }
+    }
+
+    info!(success, failed, total = icons.len(), "icons extracted");
     Ok(())
 }
 
