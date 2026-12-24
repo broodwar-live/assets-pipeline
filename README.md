@@ -1,6 +1,13 @@
 🇰🇷 [한국어](README.ko.md)
 
-# bw-assets
+<p align="center">
+  <a href="https://github.com/broodwar-live/assets-pipeline#readme">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.png">
+      <img alt="bw-assets: game sprites in, animated PNGs out" src=".github/assets/banner-light.png" width="100%">
+    </picture>
+  </a>
+</p>
 
 Asset extraction pipeline for [broodwar.live](https://github.com/broodwar-live) — extracts original StarCraft: Brood War unit sprites from game data and converts them to animated APNG for use on the web.
 
